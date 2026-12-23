@@ -7,7 +7,7 @@ argument schemas that the MCP rejects with a validation error.
 Implemented suites:
 - `helpers.ts` — spawns the CLI as a subprocess, parses JSON output, gates on login state.
 - `read-only.live.test.ts` — one call per non-mutating command (companies/contacts
-  search·enrich·similar·recommended, intent search, scoops search, signals, engagements
+  search·enrich·similar·recommended, companies hierarchy (a free `NoMatch`), intent search, scoops search, signals, engagements
   list·ask, audiences list·get·analyze, data-quality configs list · prepare email (free steps
   only), exports list·get, lookup, gtm-context get, research account·contact,
   raw list-tools·call, plus a `--select` projection check and a dropped-filter warning check). IDs are chained from preceding searches; assertions tolerate
