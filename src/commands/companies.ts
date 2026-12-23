@@ -1,5 +1,7 @@
 import type { Command } from 'commander';
 import { mcpCall } from '../mcp.js';
+import { apiCall } from '../api.js';
+import { renderHierarchyTable, dropLocations } from '../hierarchy-table.js';
 import { print, FORMAT_OPTION, SELECT_OPTION } from '../output.js';
 import { requireSearchFilters, splitList, normalizeEnrichEntries, parseInteger, parseId, readJsonArray } from '../utils.js';
 
@@ -128,6 +130,72 @@ export function normalizeCompaniesEnrichEntries(entries: unknown[]): Record<stri
   return normalizeEnrichEntries(entries, COMPANY_ENRICH_KEYS, COMPANY_ENRICH_ALIASES);
 }
 
+// Corporate hierarchy (REST): the API accepts 1-25 inputs per request.
+const HIERARCHY_MAX_ENTRIES = 25;
+export const HIERARCHY_DEFAULT_FIELDS: readonly string[] = ['companyId', 'familyTree'];
+
+const HIERARCHY_KEYS = ['companyId', 'companyName', 'companyWebsite'] as const;
+const HIERARCHY_ALIASES: Record<string, string> = { id: 'companyId', name: 'companyName', website: 'companyWebsite' };
+
+interface HierarchyEntry {
+  companyId?: number;
+  companyName?: string;
+  companyWebsite?: string;
+}
+
+// Unlike enrich_companies, this endpoint takes companyId as a number.
+export function normalizeHierarchyEntries(entries: unknown[]): HierarchyEntry[] {
+  return normalizeEnrichEntries(entries, HIERARCHY_KEYS, HIERARCHY_ALIASES).map((entry, i) => {
+    if (entry.companyId === undefined) return entry as HierarchyEntry;
+    return { ...entry, companyId: parseId(String(entry.companyId), `entry ${i + 1}: companyId`) } as HierarchyEntry;
+  });
+}
+
+// Pure mapping from entries + output fields to the corporate-hierarchy request body.
+export function buildCompaniesHierarchyBody(
+  entries: Record<string, unknown>[],
+  fields: readonly string[] = HIERARCHY_DEFAULT_FIELDS,
+): Record<string, unknown> {
+  if (entries.length === 0) throw new Error('provide at least one company to look up');
+  if (entries.length > HIERARCHY_MAX_ENTRIES) {
+    throw new Error(`at most ${HIERARCHY_MAX_ENTRIES} companies per request (got ${entries.length})`);
+  }
+  return {
+    data: {
+      type: 'CorporateHierarchyEnrich',
+      attributes: { matchCompanyInput: entries, outputFields: [...fields] },
+    },
+  };
+}
+
+interface CompaniesHierarchyOptions {
+  id?: string;
+  name?: string;
+  website?: string;
+  file?: string;
+  fields?: string[];
+  locations: boolean;
+  format?: string;
+  select?: string;
+}
+
+// Entries for the request, from identifier flags or --file entries (already read from disk).
+// Mixing the two is an error rather than silently preferring one.
+export function resolveHierarchyEntries(
+  opts: Pick<CompaniesHierarchyOptions, 'id' | 'name' | 'website' | 'file'>,
+  fileEntries?: unknown[],
+): HierarchyEntry[] {
+  const hasFlags = Boolean(opts.id || opts.name || opts.website);
+  if (hasFlags && fileEntries) throw new Error('use either identifier flags or --file, not both');
+  if (fileEntries) return normalizeHierarchyEntries(fileEntries);
+  if (!hasFlags) throw new Error('provide at least one identifier (--id, --name, --website) or use --file');
+  const entry: HierarchyEntry = {};
+  if (opts.id) entry.companyId = parseId(opts.id, '--id');
+  if (opts.name) entry.companyName = opts.name;
+  if (opts.website) entry.companyWebsite = opts.website;
+  return [entry];
+}
+
 // Pure mapping from CLI flags to MCP find_similar_companies arguments.
 export function buildCompaniesSimilarArgs(opts: CompaniesSimilarOptions): Record<string, unknown> {
   if (!opts.id && !opts.name) {
@@ -250,5 +318,30 @@ export function registerCompanies(program: Command): void {
     .action(async (opts: CompaniesSimilarOptions) => {
       const data = await mcpCall('find_similar_companies', buildCompaniesSimilarArgs(opts));
       print(data, opts.format, opts.select);
+    });
+
+  companies
+    .command('hierarchy')
+    .description('Get the corporate hierarchy (parents, subsidiaries, acquisitions) of a company (or up to 25 via --file); uses credits')
+    .option('--id <companyId>', 'ZoomInfo company ID (most accurate)')
+    .option('--name <name>', 'Company name')
+    .option('--website <url>', 'Company website URL (https://example.com)')
+    .option('--file <path>', 'JSON file with an array of identifier objects (up to 25)')
+    .option('--fields <fields...>', `Fields to return, space- or comma-separated (default: ${HIERARCHY_DEFAULT_FIELDS.join(' ')})`)
+    .option('--no-locations', 'Leave office locations out of the family tree (most of a large tree)')
+    .option(...FORMAT_OPTION)
+    .option(...SELECT_OPTION)
+    .action(async (opts: CompaniesHierarchyOptions) => {
+      const fileEntries = opts.file ? await readJsonArray(opts.file, 'companies') : undefined;
+      const fields = opts.fields?.flatMap(splitList);
+      const body = buildCompaniesHierarchyBody(
+        resolveHierarchyEntries(opts, fileEntries) as Record<string, unknown>[],
+        fields && fields.length > 0 ? fields : undefined,
+      );
+      const response = await apiCall('/data/v1/companies/corporate-hierarchy/enrich', { method: 'POST', body });
+      const data = opts.locations ? response : dropLocations(response);
+      // A --select projection is no longer a tree, so it falls back to the generic table.
+      if (opts.format === 'table' && !opts.select) console.log(renderHierarchyTable(data));
+      else print(data, opts.format, opts.select);
     });
 }
