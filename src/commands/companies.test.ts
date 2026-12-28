@@ -1,5 +1,8 @@
 import { describe, it, expect } from 'vitest';
-import { buildCompaniesSearchArgs, buildCompaniesEnrichEntry, buildCompaniesSimilarArgs,normalizeCompaniesEnrichEntries } from './companies.js';
+import {
+  buildCompaniesSearchArgs, buildCompaniesEnrichEntry, buildCompaniesSimilarArgs, normalizeCompaniesEnrichEntries,
+  buildCompaniesHierarchyBody, normalizeHierarchyEntries, resolveHierarchyEntries,
+} from './companies.js';
 
 describe('buildCompaniesSearchArgs', () => {
   it('omits all keys when no flags are passed', () => {
@@ -164,5 +167,90 @@ describe('normalizeCompaniesEnrichEntries', () => {
   it('rejects empty and non-object entries', () => {
     expect(() => normalizeCompaniesEnrichEntries([{}])).toThrow(/entry 1 has no identifier/);
     expect(() => normalizeCompaniesEnrichEntries(['stripe.com'])).toThrow(/entry 1 must be an object/);
+  });
+});
+
+describe('buildCompaniesHierarchyBody', () => {
+  it('wraps entries in the JSON:API body with the default output fields', () => {
+    expect(buildCompaniesHierarchyBody([{ companyId: 344589814 }])).toEqual({
+      data: {
+        type: 'CorporateHierarchyEnrich',
+        attributes: {
+          matchCompanyInput: [{ companyId: 344589814 }],
+          outputFields: ['companyId', 'familyTree'],
+        },
+      },
+    });
+  });
+
+  it('replaces the default output fields when fields are given', () => {
+    const body = buildCompaniesHierarchyBody([{ companyName: 'Acme' }], ['companyId']) as any;
+    expect(body.data.attributes.outputFields).toEqual(['companyId']);
+  });
+
+  it('requires at least one entry', () => {
+    expect(() => buildCompaniesHierarchyBody([])).toThrow(/at least one/i);
+  });
+
+  it('accepts exactly 25 entries and rejects 26', () => {
+    const entries = (n: number) => Array.from({ length: n }, (_, i) => ({ companyId: i + 1 }));
+    expect(() => buildCompaniesHierarchyBody(entries(25))).not.toThrow();
+    expect(() => buildCompaniesHierarchyBody(entries(26))).toThrow(/25/);
+  });
+});
+
+describe('normalizeHierarchyEntries', () => {
+  it('maps id to a numeric companyId, from a number or a numeric string', () => {
+    expect(normalizeHierarchyEntries([{ id: 5 }])).toEqual([{ companyId: 5 }]);
+    expect(normalizeHierarchyEntries([{ id: '5' }])).toEqual([{ companyId: 5 }]);
+  });
+
+  it('maps name and website aliases', () => {
+    expect(normalizeHierarchyEntries([{ name: 'Acme', website: 'https://acme.com' }])).toEqual([
+      { companyName: 'Acme', companyWebsite: 'https://acme.com' },
+    ]);
+  });
+
+  it('rejects a non-numeric companyId, naming the entry', () => {
+    expect(() => normalizeHierarchyEntries([{ id: 'abc' }])).toThrow('entry 1: companyId must be an integer ZoomInfo ID (got "abc")');
+  });
+
+  it('rejects keys the endpoint does not accept', () => {
+    expect(() => normalizeHierarchyEntries([{ ticker: 'X' }])).toThrow(/unsupported/i);
+  });
+
+  it('rejects an entry with no identifier', () => {
+    expect(() => normalizeHierarchyEntries([{}])).toThrow(/no identifier/i);
+  });
+});
+
+describe('resolveHierarchyEntries', () => {
+  it('builds one entry from identifier flags, with a numeric companyId', () => {
+    expect(resolveHierarchyEntries({ id: '344589814', name: 'Acme', website: 'https://acme.com' })).toEqual([
+      { companyId: 344589814, companyName: 'Acme', companyWebsite: 'https://acme.com' },
+    ]);
+  });
+
+  it('normalizes entries read from --file', () => {
+    expect(resolveHierarchyEntries({ file: 'x.json' }, [{ id: 1 }, { name: 'Acme' }])).toEqual([
+      { companyId: 1 },
+      { companyName: 'Acme' },
+    ]);
+  });
+
+  it('rejects a non-numeric --id, naming the flag', () => {
+    expect(() => resolveHierarchyEntries({ id: 'abc' })).toThrow('--id must be an integer ZoomInfo ID (got "abc")');
+  });
+
+  it('rejects identifier flags combined with --file', () => {
+    expect(() => resolveHierarchyEntries({ id: '1', file: 'x.json' }, [{ id: 2 }])).toThrow(/either/i);
+  });
+
+  it('requires an identifier or --file', () => {
+    expect(() => resolveHierarchyEntries({})).toThrow(/--id/);
+  });
+
+  it('ignores identifier flags the endpoint does not take', () => {
+    expect(() => resolveHierarchyEntries({ ticker: 'X' } as any)).toThrow(/--id/);
   });
 });

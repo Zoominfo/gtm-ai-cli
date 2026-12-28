@@ -63,6 +63,18 @@ liveDescribe('ZoomInfo CLI — read-only live coverage', () => {
     expect(status).toBe(0);
   });
 
+  // A NoMatch is free, so a made-up website covers login, the REST request shape, and the
+  // table renderer without spending credits.
+  it('companies hierarchy (fake website: a free NoMatch)', () => {
+    const args = ['companies', 'hierarchy', '--website', 'https://zzqx-nonexistent-7f3a9.example'];
+    const { status, data } = runJson(args);
+    expect(status).toBe(0);
+    expect(records(data)[0]?.type).toBe('NoMatch');
+    const table = runCli([...args, '--format', 'table']);
+    expect(table.status).toBe(0);
+    expect(table.stdout).toContain('NO_MATCH');
+  });
+
   it('contacts search', () => {
     const { status, data } = runJson(['contacts', 'search', '--company-name', 'ZoomInfo', '--page-size', '3']);
     expect(status).toBe(0);

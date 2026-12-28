@@ -146,7 +146,7 @@ Valid `--field` names: `industries`, `metro-regions`, `states`, `countries`, `co
 
 ---
 
-### `gtm companies` — search, enrich, find similar
+### `gtm companies` — search, enrich, find similar, hierarchy
 
 **Search.** Requires at least one filter.
 
@@ -199,6 +199,26 @@ gtm companies similar --name "Stripe"
 
 # Narrow to look-alikes that share attributes with the reference company
 gtm companies similar --id 344589814 --same-industry --same-country --page-size 50
+```
+
+**Corporate hierarchy** (parents, subsidiaries, acquisitions; uses one credit per returned record, `NoMatch` is free):
+
+```shell
+gtm companies hierarchy --id 344589814
+gtm companies hierarchy --name "Stripe" --website https://stripe.com
+
+# Indented tree view: one grid per company, with its match status and parent chain
+gtm companies hierarchy --id 344589814 -f table
+
+# Companies only: leave out office locations, which make up most of a large tree
+gtm companies hierarchy --id 344589814 --no-locations -f table
+
+# Choose the returned fields (default: companyId familyTree)
+gtm companies hierarchy --id 344589814 --fields companyId parentage familyTree
+
+# Bulk: up to 25 companies via JSON file ([{ "id": 344589814 }, { "name": "Stripe" }])
+# Entries take companyId / companyName / companyWebsite or the flag names (id, name, website).
+gtm companies hierarchy --file companies.json
 ```
 
 ---

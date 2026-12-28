@@ -1,12 +1,12 @@
 ---
 name: gtm-ai-cli
-description: This skill should be used when searching for or enriching companies and contacts, surfacing buyer intent signals, fetching real-time business events (scoops) or company news, browsing engagement history (meetings, emails) or asking conversation-intelligence questions, reading or updating GTM context (offerings, ICPs, personas, competitors), looking up reference values (industries, metros, intent topics, tech products), cleaning, segmenting, or scoring the user's own records with Data Quality, sending records to a connected system with exports, or doing any ZoomInfo / GTM data lookup from the terminal. Activates when the user asks to "find companies", "search contacts", "enrich a contact", "find lookalike companies", "research a company / person", "get intent signals", "find scoops", "fetch company news", "what's happening at this account", "what did they say on the call", "show our GTM context", "look up industry codes", "clean / normalize these emails or phone numbers", "score / segment these leads", "export these accounts to our CRM", or any task involving ZoomInfo data lookup from the terminal.
+description: This skill should be used when searching for or enriching companies and contacts, mapping a company's corporate hierarchy (parents, subsidiaries, acquisitions), surfacing buyer intent signals, fetching real-time business events (scoops) or company news, browsing engagement history (meetings, emails) or asking conversation-intelligence questions, reading or updating GTM context (offerings, ICPs, personas, competitors), looking up reference values (industries, metros, intent topics, tech products), cleaning, segmenting, or scoring the user's own records with Data Quality, sending records to a connected system with exports, or doing any ZoomInfo / GTM data lookup from the terminal. Activates when the user asks to "find companies", "search contacts", "enrich a contact", "find lookalike companies", "who owns this company / show its subsidiaries", "research a company / person", "get intent signals", "find scoops", "fetch company news", "what's happening at this account", "what did they say on the call", "show our GTM context", "look up industry codes", "clean / normalize these emails or phone numbers", "score / segment these leads", "export these accounts to our CRM", or any task involving ZoomInfo data lookup from the terminal.
 version: 0.4.0
 ---
 
 # GTM AI CLI Skill
 
-Use the `gtm` CLI to drive ZoomInfo's GTM AI MCP from the terminal: search and enrich companies and contacts, surface intent signals, find real-time business events (scoops), pull per-company signals (intent + news + scoops), browse engagements and ask conversation-intelligence questions, read/update your organization's GTM context, look up reference values, clean, segment, and score your own records (Data Quality), and send records to connected systems (exports). Output defaults to JSON for `jq` piping; use `-f, --format` to switch to `jsonl`, `csv`, `yaml`, or `table`.
+Use the `gtm` CLI to drive ZoomInfo's GTM AI MCP from the terminal: search and enrich companies and contacts, map corporate hierarchies, surface intent signals, find real-time business events (scoops), pull per-company signals (intent + news + scoops), browse engagements and ask conversation-intelligence questions, read/update your organization's GTM context, look up reference values, clean, segment, and score your own records (Data Quality), and send records to connected systems (exports). Output defaults to JSON for `jq` piping; use `-f, --format` to switch to `jsonl`, `csv`, `yaml`, or `table`.
 
 ## Authentication
 
@@ -96,6 +96,21 @@ gtm companies similar --id 344589814 --same-industry --same-country --page-size 
 ```
 
 Narrowing flags: `--same-industry`, `--same-country`, `--same-revenue-range`, `--same-employee-range`. `--page-size` defaults to 25 (max 100).
+
+**Corporate hierarchy** (parents, subsidiaries, acquisitions, office locations). Uses one credit per returned record; a `NoMatch` is free.
+
+```bash
+gtm companies hierarchy --id 344589814
+gtm companies hierarchy --name "Stripe" --website https://stripe.com
+gtm companies hierarchy --id 344589814 -f table                  # indented tree, one grid per company
+gtm companies hierarchy --id 344589814 --no-locations -f table   # companies only
+gtm companies hierarchy --id 344589814 --fields companyId parentage familyTree
+
+# Bulk: up to 25 via --file ([{ "id": 344589814 }, { "name": "Stripe" }])
+gtm companies hierarchy --file ./companies.json
+```
+
+Identifiers are `--id` (most accurate), `--name`, and `--website` only. `--fields` takes `companyId`, `parentage` (closest parent first, ending at the ultimate parent), and `familyTree` (default `companyId familyTree`). Large trees are mostly office locations (Alphabet's is ~2,000 locations to ~260 companies), so pass `--no-locations` unless locations are the point; it applies to every output format. Only location nodes carry a `subUnitTypeInfo.typeDescription`; company nodes have just a numeric `typeId`, so the table's Relationship column is blank for them.
 
 ### Contacts
 
@@ -411,6 +426,7 @@ Every MCP search/enrich endpoint returns JSON:API shape (`{ data: [...], meta: {
 |---|---|---|
 | `companies search` / `similar` | `.data[]` | `{ attributes: { name, city, country, revenue, employeeCount, … }, id, type:"Company" }` |
 | `companies enrich` | `.data[]` (one per input) | `{ attributes: { …enriched fields per --fields }, id, type:"Company" }` |
+| `companies hierarchy` | `.data[]` (one per input) | `{ attributes: { companyId, parentage:[{ companyName, companyId }], familyTree:[{ name, companyId, city, state, subUnitTypeInfo:{ typeId, typeDescription }, familyNodes:[…] }] }, meta: { matchStatus, input }, type:"CorporateHierarchy" }`; a miss is `type:"NoMatch"` with only `meta` |
 | `contacts search` / `similar` / `recommended` | `.data[]` | `{ attributes: { firstName, lastName, jobTitle, email, phone, managementLevel, company:{id,name}, hasEmail, hasPhone, … }, id, type:"Contact" }` |
 | `contacts enrich` | `.data[]` (one per input) | `{ attributes: { …enriched fields per --fields }, id, type:"Contact" }` |
 | `intent search` | `.data[]` | `{ attributes: { topic, score, audienceStrength, signalDate, companyName, companyId, … }, id, type:"Intent" }` |
